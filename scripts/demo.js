@@ -2,10 +2,21 @@
 import { openDb } from '../db.js';
 import { createApp } from '../app.js';
 
-const port = Number(process.env.PORT ?? 3001);
 const base = `http://localhost:${port}`;
 const server = createApp(openDb(':memory:'));
-await new Promise((r) => server.listen(port, r));
+// 다른 프로그램이 쓰는 포트는 건너뛴다. localhost는 IPv6로 연결되어 다른 서버가
+// 응답할 수 있으므로, 여는 주소와 접속하는 주소를 모두 127.0.0.1로 고정한다.
+const listen = (port) => new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(port); });
+});
+async function firstFreePort(start) {
+  for (let port = start; port < start + 20; port++) {
+    try { return await listen(port); } catch (e) { if (e.code !== 'EADDRINUSE') throw e; }
+  }
+  throw new Error(`${start}~${start + 19}번 포트가 모두 사용 중이에요. PORT=4000 npm run demo 처럼 다른 번호를 지정해 주세요.`);
+}
+const base = `http://127.0.0.1:${await firstFreePort(Number(process.env.PORT ?? 3000))}`;
 
 async function call(method, path, body, headers = {}) {
   const res = await fetch(`${base}/api${path}`, {
