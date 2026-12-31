@@ -2,7 +2,7 @@
 import { openDb } from '../db.js';
 import { createApp } from '../app.js';
 
-const port = Number(process.env.PORT ?? 3000);
+const port = Number(process.env.PORT ?? 3001);
 const base = `http://localhost:${port}`;
 const server = createApp(openDb(':memory:'));
 await new Promise((r) => server.listen(port, r));
