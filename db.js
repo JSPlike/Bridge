@@ -41,11 +41,19 @@ export function openDb(path) {
       area TEXT NOT NULL, job TEXT NOT NULL, intro TEXT NOT NULL,
       ideal TEXT NOT NULL, comment TEXT NOT NULL,
       contact TEXT NOT NULL DEFAULT '',
-      photo BLOB, photo_type TEXT,
       consented_at INTEGER,
       updated_at INTEGER NOT NULL
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_self_card ON cards(owner_id) WHERE kind = 'self';
+    -- 소개장 사진. pos 0 이 대표 사진.
+    CREATE TABLE IF NOT EXISTS photos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+      pos INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      data BLOB NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS photos_by_card ON photos(card_id, pos);
     -- asked: 주선자 확인 중 → offered: 상대 확인 중 → matched | declined | cancelled
     CREATE TABLE IF NOT EXISTS requests (
       id INTEGER PRIMARY KEY,
@@ -58,5 +66,13 @@ export function openDb(path) {
     CREATE UNIQUE INDEX IF NOT EXISTS one_live_request ON requests(card_id, from_user)
       WHERE status <> 'cancelled';
   `);
+  // 사진이 한 장이던 첫 버전의 데이터를 옮긴다.
+  if (db.prepare('PRAGMA table_info(cards)').all().some((c) => c.name === 'photo')) {
+    db.exec(`BEGIN;
+      INSERT INTO photos (card_id, pos, type, data) SELECT id, 0, photo_type, photo FROM cards WHERE photo IS NOT NULL;
+      ALTER TABLE cards DROP COLUMN photo;
+      ALTER TABLE cards DROP COLUMN photo_type;
+      COMMIT;`);
+  }
   return db;
 }

@@ -53,12 +53,52 @@ const go = (hash) => { if (location.hash === hash) render(); else location.hash 
 
 // ── 그림 ────────────────────────────────────────────────
 const COLORS = [['#ee4327', '#ffc9b8'], ['#2747c7', '#c3d2ff'], ['#1f1b36', '#ffd23f'], ['#c7356f', '#ffd0e0'], ['#0f7a78', '#bfe9e2']];
-const pic = (p, cls = '') => {
+const MAX_PHOTOS = 6;
+const blank = (p) => {
   const [fg, bg] = COLORS[p.id % COLORS.length];
-  const inner = p.photo ? html`<img src="${p.photo}" alt="${p.name}님 사진">`
-    : html`<svg viewBox="0 0 80 100" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><path fill="${bg}" d="M0 0h80v100H0z"/><circle cx="40" cy="42" r="16" fill="${fg}"/><path d="M8 100c0-26 12-37 32-37s32 11 32 37z" fill="${fg}"/><path d="M40 63l-7 1 7 11 7-11z" fill="${bg}"/></svg>`;
-  return html`<div class="pic ${cls}">${inner}</div>`;
+  return html`<svg viewBox="0 0 80 100" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><path fill="${bg}" d="M0 0h80v100H0z"/><circle cx="40" cy="42" r="16" fill="${fg}"/><path d="M8 100c0-26 12-37 32-37s32 11 32 37z" fill="${fg}"/><path d="M40 63l-7 1 7 11 7-11z" fill="${bg}"/></svg>`;
 };
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
+/** 개인 링크 화면의 사진은 토큰 헤더가 필요해서 loadPhotos()가 따로 불러온다. */
+const img = (url, alt, lazy) => cardToken ? html`<img src="${BLANK}" data-photo="${url}" alt="${alt}">` : html`<img src="${url}" alt="${alt}" ${lazy && new Raw('loading="lazy"')}>`;
+function loadPhotos() {
+  const headers = { 'X-Card-Token': cardToken };
+  app.querySelectorAll('[data-photo]').forEach(async (el) => {
+    try {
+      const res = await fetch(el.dataset.photo, { headers });
+      if (!res.ok) return;
+      const url = URL.createObjectURL(await res.blob());
+      el.onload = () => URL.revokeObjectURL(url);
+      el.src = url;
+    } catch { /* 사진 없이도 화면은 쓸 수 있다 */ }
+  });
+}
+/** 대표 사진 한 장 */
+const pic = (p, cls = '') => html`<div class="pic ${cls}">${p.photos?.length ? img(p.photos[0].url, `${p.name}님 사진`) : blank(p)}</div>`;
+/** 넘겨 보는 사진. 손가락으로 밀거나, 화살표 버튼·방향키로 넘긴다. */
+const slider = (p, href) => {
+  const n = p.photos.length;
+  const wrap = (x) => href ? html`<a href="${href}" tabindex="-1" class="slide">${x}</a>` : html`<div class="slide">${x}</div>`;
+  if (n < 2) return html`<div class="pic">${wrap(n ? img(p.photos[0].url, `${p.name}님 사진`) : blank(p))}</div>`;
+  return html`<div class="pic slider" role="group" aria-label="${p.name}님 사진 ${n}장"><div class="track" tabindex="0">${p.photos.map((x, i) => wrap(img(x.url, `${p.name}님 사진 ${i + 1}`, i > 0)))}</div>
+    <button type="button" class="nav prev" data-step="-1" aria-label="이전 사진" hidden></button><button type="button" class="nav next" data-step="1" aria-label="다음 사진"></button>
+    <span class="count">1 / ${n}</span></div>`;
+};
+app.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-step]');
+  if (!b) return;
+  const track = b.parentElement.querySelector('.track');
+  const at = Math.round(track.scrollLeft / track.clientWidth);
+  track.scrollTo({ left: (at + Number(b.dataset.step)) * track.clientWidth, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+});
+app.addEventListener('scroll', (e) => {
+  if (!e.target.classList?.contains('track')) return;
+  const box = e.target.parentElement; const n = e.target.children.length;
+  const at = Math.round(e.target.scrollLeft / e.target.clientWidth);
+  box.querySelector('.count').textContent = `${at + 1} / ${n}`;
+  box.querySelector('.prev').hidden = at === 0;
+  box.querySelector('.next').hidden = at === n - 1;
+}, true);
 function dolls() {
   const doll = (x, color, shade, label, skirt) => `<g transform="translate(${x} 0)">
     <ellipse cx="0" cy="392" rx="92" ry="9" fill="#e3b21c"/>
@@ -132,8 +172,8 @@ async function feed() {
     page('#/', !me.friends.length ? html`<div class="empty"><h1>먼저 지인을 초대해 보세요</h1><p>지인과 연결되면 그 지인이 추천하는 사람들이 여기에 보여요.</p><button class="btn go" id="invite">초대 링크 보내기</button></div>`
       : html`<h1>지인이 추천하는 사람들</h1>
         <div class="filter" role="group" aria-label="성별">${[['', '모두'], ['F', '여성'], ['M', '남성']].map(([v, t]) => html`<button data-g="${v}" aria-pressed="${String(v === gender)}">${t}</button>`)}</div>
-        ${shown.length ? html`<div class="grid">${shown.map((p) => html`<a class="person" href="#/p/${p.id}">${pic(p)}<h2>${p.name}</h2><p class="sub">${line(p)}</p>
-          <p class="say"><b>${p.via}</b> “${p.comment}”</p>${p.request && html`<p class="state">${REQ[p.request]}</p>`}</a>`)}</div>`
+        ${shown.length ? html`<div class="grid">${shown.map((p) => html`<article class="person">${slider(p, `#/p/${p.id}`)}<a href="#/p/${p.id}"><h2>${p.name}</h2><p class="sub">${line(p)}</p>
+          <p class="say"><b>${p.via}</b> “${p.comment}”</p>${p.request && html`<p class="state">${REQ[p.request]}</p>`}</a></article>`)}</div>`
         : html`<div class="empty"><h2>아직 소개장이 없어요</h2><p>지인에게 주변의 좋은 사람을 올려 달라고 부탁해 보세요.</p></div>`}`);
     on('[data-g]', 'click', (_, el) => { gender = el.dataset.g; draw(); $(`[data-g="${gender}"]`).focus(); });
     act('#invite', invite);
@@ -142,7 +182,7 @@ async function feed() {
 }
 async function person(id) {
   const p = await api('GET', `/feed/${id}`);
-  page('#/', html`<div class="detail">${pic(p)}<div class="stack">${chain(p.via, p.name)}
+  page('#/', html`<div class="detail">${slider(p)}<div class="stack">${chain(p.via, p.name)}
     <div><h1>${p.name}</h1><p class="sub">${line(p)}</p></div>
     <div class="quote"><p class="pre">“${p.comment}”</p><p class="small"><b>${p.via}</b></p></div>${facts(p)}
     ${p.request ? html`<div class="box"><b>${REQ[p.request]}</b></div>`
@@ -185,7 +225,7 @@ async function editor(kind, id) {
   const max = new Date().getFullYear() - 20;
   page(self ? '#/me' : '#/cards', html`<form class="stack"><h1>${self ? '내 소개장' : id ? '소개장 수정' : '지인 소개장 쓰기'}</h1>
     <p class="sub">${self ? '소개를 부탁할 때만 주선자와 상대에게 전달돼요. 둘러보기에는 나오지 않아요.' : live ? '내용을 고치면 비공개로 바뀌고, 본인이 다시 확인해야 공개돼요.' : '쓴 뒤에 본인에게 확인 링크를 보내면 돼요. 사진은 본인이 허락한 것만 올려 주세요.'}</p>
-    <div class="field">사진 <div class="head"><div id="preview">${pic(p, 'mini')}</div><div><input type="file" id="photo" accept="image/*" aria-label="사진 고르기"><button type="button" class="link" id="nophoto" ${!p.photo && new Raw('hidden')}>사진 빼기</button></div></div></div>
+    <div class="field">사진<small id="photocount"></small><div id="photos"></div><input type="file" id="photo" accept="image/*" multiple aria-label="사진 고르기"></div>
     <label>이름<input name="name" value="${p.name}" maxlength="20" required><small>연결되기 전에는 성만 보여요.</small></label>
     <div class="two"><label>성별<select name="gender" required><option value="">선택</option>${[['F', '여성'], ['M', '남성']].map(([v, t]) => html`<option value="${v}" ${p.gender === v && new Raw('selected')}>${t}</option>`)}</select></label>
     <label>태어난 해<input name="birthYear" type="number" inputmode="numeric" min="${max - 70}" max="${max}" value="${p.birthYear}" placeholder="1994" required></label></div>
@@ -195,15 +235,27 @@ async function editor(kind, id) {
     <label>만나고 싶은 사람<input name="ideal" value="${p.ideal}" maxlength="300"><small>비워 둬도 돼요.</small></label>
     ${self && html`<label>연락처<input name="contact" value="${p.contact}" maxlength="60" placeholder="전화번호나 카카오톡 아이디" required><small>서로 수락한 상대에게만 보여요.</small></label>`}
     <p class="err" role="alert"></p><button class="btn go" type="submit">저장하기</button></form>`, { narrow: true });
-  let photo; // undefined: 그대로, null: 삭제
-  const preview = () => { $('#preview').innerHTML = pic({ ...p, photo }, 'mini'); $('#nophoto').hidden = !photo; };
+  // 기존 사진은 { id, url }, 새로 고른 사진은 { url: data URL }
+  let photos = [...(p.photos ?? [])];
+  const draw = () => {
+    $('#photos').innerHTML = html`${photos.map((x, i) => html`<div class="thumb"><img src="${x.url}" alt="사진 ${i + 1}">${i === 0 && html`<span class="count">대표</span>`}
+      <div>${i > 0 && html`<button type="button" data-move="${i}" aria-label="사진 ${i + 1} 앞으로">앞으로</button>`}<button type="button" data-drop="${i}" aria-label="사진 ${i + 1} 빼기">빼기</button></div></div>`)}`;
+    $('#photo').disabled = photos.length >= MAX_PHOTOS;
+    $('#photocount').textContent = `${photos.length} / ${MAX_PHOTOS}장. 첫 사진이 대표로 보여요.`;
+    on('[data-move]', 'click', (_, el) => { const i = Number(el.dataset.move); [photos[i - 1], photos[i]] = [photos[i], photos[i - 1]]; draw(); });
+    on('[data-drop]', 'click', (_, el) => { photos.splice(Number(el.dataset.drop), 1); draw(); });
+  };
+  draw();
   on('#photo', 'change', async (_, el) => {
-    if (!el.files[0]) return;
-    try { photo = await shrink(el.files[0]); preview(); } catch (e) { el.value = ''; toast(e.message); }
+    const files = [...el.files]; const room = MAX_PHOTOS - photos.length;
+    const btn = $('[type=submit]'); btn.disabled = true;
+    try { for (const f of files.slice(0, room)) { photos.push({ url: await shrink(f) }); draw(); } }
+    catch (e) { toast(e.message); }
+    finally { btn.disabled = false; el.value = ''; }
+    if (files.length > room) toast(`사진은 ${MAX_PHOTOS}장까지 올릴 수 있어요.`);
   });
-  on('#nophoto', 'click', () => { photo = null; $('#photo').value = ''; preview(); });
   submit('form', async (f) => {
-    const body = { ...f, photo };
+    const body = { ...f, photos: photos.map((x) => x.id ?? x.url) };
     if (self) { await api('PUT', '/me/card', body); toast('저장했어요.'); go('#/me'); return; }
     await api(id ? 'PUT' : 'POST', id ? `/cards/${id}` : '/cards', body);
     toast('저장했어요. 이제 본인에게 확인 링크를 보내세요.'); go('#/cards');
@@ -219,7 +271,7 @@ async function requests() {
     <section><h2>내 지인을 소개해 달라는 부탁</h2>${received.length ? received.map((r) => html`<div class="item">
       <div class="head">${r.from.id && pic(r.from, 'mini')}<div><h3>${r.from.name} → ${r.card.name}</h3>${r.from.id && html`<p class="small sub">${line(r.from)}</p>`}<p class="state ${got[r.status][1]}">${got[r.status][0]}</p></div></div>
       <p class="box pre">${r.message}</p>
-      ${r.status === 'asked' && html`<details><summary>${r.from.name}님 소개장 보기</summary><div style="padding-top:12px">${facts(r.from)}</div></details>
+      ${r.status === 'asked' && html`<details><summary>${r.from.name}님 소개장 보기</summary><div class="stack" style="padding-top:12px">${r.from.photos.length > 0 && slider(r.from)}${facts(r.from)}</div></details>
         ${r.card.status !== 'active' && html`<p class="small">${r.card.name}님이 소개장을 공개한 뒤에 전할 수 있어요.</p>`}
         <div class="row"><button class="btn go" data-r="${r.id}/offer" ${r.card.status !== 'active' && new Raw('disabled')}>${r.card.name}님에게 전하기</button><button class="btn ghost" data-r="${r.id}/decline">정중히 거절</button></div>`}
       ${r.status === 'offered' && html`<div class="row"><button class="btn" data-share="${r.card.token}">${r.card.name}님에게 링크 보내기</button></div>`}</div>`)
@@ -264,14 +316,15 @@ async function mine(token) {
   plain(html`<div class="stack"><h1>${live ? `${p.name}님의 소개장이 공개 중이에요` : p.status === 'paused' ? '소개를 잠시 쉬고 있어요' : `${p.via}님이 ${p.name}님을 소개하고 싶대요`}</h1>
     <p class="sub">이 페이지는 ${p.name}님만을 위한 링크예요. 다른 사람에게 전달하지 마세요.</p></div>
     ${p.requests.length > 0 && html`<section><h2>${p.name}님을 만나고 싶어 해요</h2>${p.requests.map((r) => html`<div class="item">
-      <div class="head">${pic(r.from, 'mini')}<div><h3>${r.from.name}</h3><p class="small sub">${line(r.from)}</p></div></div>${r.from.photo && html`<details><summary>사진 크게 보기</summary><img src="${r.from.photo}" alt="" style="border-radius:12px;margin-top:10px"></details>`}
+      <div class="head">${pic(r.from, 'mini')}<div><h3>${r.from.name}</h3><p class="small sub">${line(r.from)}</p></div></div>${r.from.photos.length > 0 && slider(r.from)}
       <p class="box pre">${r.message}</p>${facts(r.from)}
       ${r.status === 'matched' ? contactBox(r.from.name, r.contact) : html`<div class="row"><button class="btn go" data-r="${r.id}/accept" ${!live && new Raw('disabled')}>만나볼게요</button><button class="btn ghost" data-r="${r.id}/decline">괜찮아요</button></div><p class="small sub">${live ? '수락하면 서로의 연락처가 공개돼요.' : '소개장을 공개하면 수락할 수 있어요.'}</p>`}</div>`)}</section>`}
-    <section class="stack"><h2>이렇게 보여요</h2>${pic(p)}<div><h3>${[...p.name][0]}○○ <span class="small sub">(연결 전에는 성만 보여요)</span></h3><p class="sub">${line(p)}</p></div><div class="quote"><p class="pre">“${p.comment}”</p><p class="small"><b>${p.via}</b></p></div>${facts(p)}</section>
+    <section class="stack"><h2>이렇게 보여요</h2>${slider(p)}<div><h3>${[...p.name][0]}○○ <span class="small sub">(연결 전에는 성만 보여요)</span></h3><p class="sub">${line(p)}</p></div><div class="quote"><p class="pre">“${p.comment}”</p><p class="small"><b>${p.via}</b></p></div>${facts(p)}</section>
     <section>${live ? html`<button class="btn ghost" id="pause">잠시 쉬기</button>` : html`<form class="stack"><label>연락처<input name="contact" value="${p.contact}" maxlength="60" placeholder="전화번호나 카카오톡 아이디" required><small>내가 수락한 상대에게만 보여요. ${p.via}님에게도 보이지 않아요.</small></label>
       <label class="check"><input type="checkbox" name="agree" required><span>위 소개장과 사진을 ${p.via}님의 지인들에게 공개하고, 수락한 상대에게 연락처를 전하는 데 동의해요. 언제든 쉬거나 삭제할 수 있어요.</span></label>
       <p class="err" role="alert"></p><button class="btn go" type="submit">동의하고 공개하기</button></form>`}
       <div><button class="link" id="del">소개장을 영구 삭제하기</button></div></section>`);
+  loadPhotos();
   submit('form', async (f) => { await api('POST', '/mine/consent', { contact: f.contact, agree: f.agree === 'on', version: p.version }); toast('공개했어요.'); render(); scrollTo(0, 0); });
   act('#pause', async () => { await api('POST', '/mine/pause'); render(); scrollTo(0, 0); });
   act('#del', async () => {

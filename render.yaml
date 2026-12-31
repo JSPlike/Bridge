@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: jiin
+    runtime: node
+    region: singapore
+    plan: starter        # 디스크는 유료 요금제에서만 쓸 수 있다
+    buildCommand: npm test
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: DB_PATH
+        value: /var/data/jiin.db
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1

@@ -8,7 +8,9 @@ const scryptP = promisify(scrypt);
 const DAY = 86_400_000;
 const SESSION_MS = 30 * DAY;
 const INVITE_MS = 7 * DAY;
-const MAX_BODY = 1_500_000;
+const MAX_PHOTOS = 6;
+const MAX_BODY = 100_000;
+const MAX_CARD_BODY = 6_000_000; // 로그인한 회원이 사진을 올릴 때만
 const PUBLIC = new URL('./public/', import.meta.url).pathname;
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -84,14 +86,10 @@ export function createApp(db, { now = Date.now } = {}) {
        WHERE r.from_user = ? AND k.owner_id = ? AND r.status IN ('asked','offered','matched')`, c.owner_id, uid));
 
   // ── 응답 모양 ─────────────────────────────────────────
-  const view = (c, { full = false } = {}) => ({
+  const view = (c, { full = false, photoPath = '/api/photo' } = {}) => ({
     id: c.id, name: full ? c.name : mask(c.name), gender: c.gender, birthYear: c.birth_year,
     area: c.area, job: c.job, intro: c.intro, ideal: c.ideal, comment: c.comment,
-    photo: c.photo ? `/api/photo/${c.id}?v=${c.updated_at}` : null,
-  });
-  const inline = (c, opts) => ({
-    ...view(c, opts),
-    photo: c.photo ? `data:${c.photo_type};base64,${Buffer.from(c.photo).toString('base64')}` : null,
+    photos: all('SELECT id FROM photos WHERE card_id = ? ORDER BY pos', c.id).map((p) => ({ id: p.id, url: `${photoPath}/${p.id}` })),
   });
   const userName = (id) => get('SELECT name FROM users WHERE id = ?', id).name;
 
@@ -112,14 +110,25 @@ export function createApp(db, { now = Date.now } = {}) {
     if (f.birth_year > year - 20) fail(400, '만 19세 이상만 등록할 수 있어요.');
     return f;
   }
+  /** photos: 보여 줄 순서대로, 유지할 기존 사진의 id(숫자) 또는 새 사진(data URL). */
+  function savePhotos(cardId, photos) {
+    if (!Array.isArray(photos) || photos.length > MAX_PHOTOS) fail(400, `사진은 ${MAX_PHOTOS}장까지 올릴 수 있어요.`);
+    const mine = new Set(all('SELECT id FROM photos WHERE card_id = ?', cardId).map((p) => p.id));
+    photos.forEach((p, pos) => {
+      if (typeof p === 'number') {
+        if (!mine.delete(p)) fail(400, '사진 정보가 바뀌었어요. 새로고침해 주세요.');
+        run('UPDATE photos SET pos = ? WHERE id = ?', pos, p);
+      } else {
+        const [buf, type] = parsePhoto(p);
+        run('INSERT INTO photos (card_id, pos, type, data) VALUES (?,?,?,?)', cardId, pos, type, buf);
+      }
+    });
+    for (const id of mine) run('DELETE FROM photos WHERE id = ?', id);
+  }
   function saveCard(id, f, body) {
     run(`UPDATE cards SET name=?, gender=?, birth_year=?, area=?, job=?, intro=?, ideal=?, comment=?, updated_at=? WHERE id=?`,
       f.name, f.gender, f.birth_year, f.area, f.job, f.intro, f.ideal, f.comment, now(), id);
-    if (body.photo === null) run('UPDATE cards SET photo = NULL, photo_type = NULL WHERE id = ?', id);
-    else if (body.photo !== undefined) {
-      const [buf, type] = parsePhoto(body.photo);
-      run('UPDATE cards SET photo = ?, photo_type = ? WHERE id = ?', buf, type, id);
-    }
+    if (body.photos !== undefined) savePhotos(id, body.photos);
   }
   function insertCard(uid, kind, f) {
     return Number(run(
@@ -264,11 +273,15 @@ export function createApp(db, { now = Date.now } = {}) {
     const c = visibleCard(user.id, Number(params[0]));
     return { ...view(c), via: userName(c.owner_id), request: myRequest(user.id, c.id) };
   });
+  const sendPhoto = (res, p) => {
+    res.writeHead(200, { 'Content-Type': p.type, 'Cache-Control': 'private, no-store' });
+    res.end(Buffer.from(p.data));
+  };
+  const photo = (id) => get('SELECT * FROM photos WHERE id = ?', Number(id)) ?? fail(404, '사진을 찾을 수 없어요.');
   route('GET', '/photo/:id', 'user', ({ user, params, res }) => {
-    const c = get('SELECT * FROM cards WHERE id = ?', Number(params[0]));
-    if (!c?.photo || !canSeePhoto(user.id, c)) fail(404, '사진을 찾을 수 없어요.');
-    res.writeHead(200, { 'Content-Type': c.photo_type, 'Cache-Control': 'private, no-store' });
-    res.end(Buffer.from(c.photo));
+    const p = photo(params[0]);
+    if (!canSeePhoto(user.id, get('SELECT * FROM cards WHERE id = ?', p.card_id))) fail(404, '사진을 찾을 수 없어요.');
+    sendPhoto(res, p);
   });
 
   // 내가 주선하는 지인
@@ -340,14 +353,21 @@ export function createApp(db, { now = Date.now } = {}) {
 
   // 소개받는 본인: 가입 없이 개인 링크로 확인
   route('GET', '/mine', 'card', ({ card }) => ({
-    ...inline(card, { full: true }), version: card.updated_at, status: card.status, contact: card.contact, via: userName(card.owner_id),
+    ...view(card, { full: true, photoPath: '/api/mine/photo' }), version: card.updated_at, status: card.status, contact: card.contact, via: userName(card.owner_id),
     requests: all("SELECT * FROM requests WHERE card_id = ? AND status IN ('offered','matched') ORDER BY updated_at DESC", card.id)
       .map((r) => {
         const s = selfCard(r.from_user);
         const matched = r.status === 'matched';
-        return { id: r.id, status: r.status, message: r.message, from: inline(s, { full: matched }), contact: matched ? s.contact : null };
+        return { id: r.id, status: r.status, message: r.message, from: view(s, { full: matched, photoPath: '/api/mine/photo' }), contact: matched ? s.contact : null };
       }),
   }));
+  route('GET', '/mine/photo/:id', 'card', ({ card, params, res }) => {
+    const p = photo(params[0]);
+    // 내 소개장 사진이거나, 나에게 전달된 요청을 보낸 사람의 소개장 사진만.
+    if (p.card_id !== card.id && !get(`SELECT 1 FROM requests r JOIN cards s ON s.owner_id = r.from_user AND s.kind = 'self'
+        WHERE r.card_id = ? AND r.status IN ('offered','matched') AND s.id = ?`, card.id, p.card_id)) fail(404, '사진을 찾을 수 없어요.');
+    sendPhoto(res, p);
+  });
   route('POST', '/mine/consent', 'card', ({ card, body }) => {
     if (body.agree !== true) fail(400, '공개 동의에 체크해 주세요.');
     // 확인하던 사이 주선자가 내용을 바꿨다면 새 내용을 보고 다시 동의해야 한다.
@@ -369,12 +389,12 @@ export function createApp(db, { now = Date.now } = {}) {
   });
 
   // ── HTTP ──────────────────────────────────────────────
-  async function readBody(req) {
+  async function readBody(req, max) {
     // JSON 만 받는다 (다른 사이트의 폼 전송을 막는 CSRF 방어를 겸한다).
     if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) fail(415, '잘못된 요청 형식이에요.');
     const chunks = []; let size = 0;
     for await (const c of req) {
-      if ((size += c.length) > MAX_BODY) fail(413, '사진 용량이 너무 커요.');
+      if ((size += c.length) > max) fail(413, '사진 용량이 너무 커요.');
       chunks.push(c);
     }
     let body;
@@ -388,7 +408,7 @@ export function createApp(db, { now = Date.now } = {}) {
       if (!m) continue;
       const ctx = { req, res, params: m.slice(1), body: {} };
       if (r.auth === 'user') ctx.user = currentUser(req) ?? fail(401, '로그인이 필요해요.');
-      if (req.method !== 'GET') ctx.body = await readBody(req);
+      if (req.method !== 'GET') ctx.body = await readBody(req, ctx.user ? MAX_CARD_BODY : MAX_BODY);
       if (r.auth === 'card') ctx.card = get('SELECT * FROM cards WHERE token = ?', String(req.headers['x-card-token'] ?? ''))
         ?? fail(404, '삭제되었거나 잘못된 링크예요.');
       const out = await r.fn(ctx);

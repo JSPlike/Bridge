@@ -29,7 +29,9 @@ npm test
 
 ## 배포
 
-`Dockerfile`이 있습니다. `/app/data`를 영구 디스크에 연결하고, 앞단에서 HTTPS를 처리하며 `X-Forwarded-Proto: https`를 넘겨야 로그인 쿠키에 `Secure`가 붙습니다. SQLite를 쓰므로 서버는 한 대로 운영하세요.
+[Render에 배포하기](https://render.com/deploy?repo=https://github.com/JSPlike/Bridge). 설정은 `render.yaml`에 있습니다. 데이터를 보존하는 디스크를 쓰므로 유료 요금제가 필요하고, 배포 뒤에는 `main`에 푸시할 때마다 자동으로 다시 배포됩니다.
+
+다른 곳에 올릴 때는 `Dockerfile`을 쓰세요. `/app/data`를 영구 디스크에 연결하고, 앞단에서 HTTPS를 처리하며 `X-Forwarded-Proto: https`를 넘겨야 로그인 쿠키에 `Secure`가 붙습니다. SQLite를 쓰므로 서버는 한 대로 운영하세요.
 
 ## 공개 운영 전에 필요한 것
 
