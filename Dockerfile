@@ -3,7 +3,7 @@ WORKDIR /app
 COPY . .
 RUN mkdir -p /app/data && chown node:node /app/data
 USER node
-ENV PORT=3000 DB_PATH=/app/data/jiin.db
+ENV PORT=4000 DB_PATH=/app/data/jiin.db
 VOLUME /app/data
-EXPOSE 3000
+EXPOSE 4000
 CMD ["npm", "start"]

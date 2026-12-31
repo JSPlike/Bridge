@@ -14,9 +14,9 @@ async function firstFreePort(start) {
   for (let port = start; port < start + 20; port++) {
     try { return await listen(port); } catch (e) { if (e.code !== 'EADDRINUSE') throw e; }
   }
-  throw new Error(`${start}~${start + 19}번 포트가 모두 사용 중이에요. PORT=4000 npm run demo 처럼 다른 번호를 지정해 주세요.`);
+  throw new Error(`${start}~${start + 19}번 포트가 모두 사용 중이에요. PORT=5000 npm run demo 처럼 다른 번호를 지정해 주세요.`);
 }
-const base = `http://127.0.0.1:${await firstFreePort(Number(process.env.PORT ?? 3000))}`;
+const base = `http://127.0.0.1:${await firstFreePort(Number(process.env.PORT ?? 4000))}`;
 
 // 체험용 그림 사진
 const art = (...names) => names.map((n) => `data:image/jpeg;base64,${readFileSync(new URL(`./photos/${n}.jpg`, import.meta.url)).toString('base64')}`);
